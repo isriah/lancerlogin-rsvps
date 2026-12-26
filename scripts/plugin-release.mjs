@@ -49,6 +49,8 @@ export function checkTag(tag) {
   const version = tag.slice(1);
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   if (pkg.version !== version) throw new Error(`package.json version ${pkg.version} does not match ${tag}`);
+  // Until a public Core has what the plugin needs, CI can't compose it, so there is nothing verified to release.
+  if (config.awaitingCoreRelease) throw new Error(`This plugin waits for a public LancerLogin Core with ${config.awaitingCoreRelease}. Pin that Core and remove awaitingCoreRelease first.`);
   const notes = notesPath(tag);
   if (!existsSync(notes) || statSync(notes).size === 0 || statSync(notes).size > 32_000) throw new Error(`docs/releases/${tag}.md must exist and be at most 32,000 bytes`);
   const heading = readFileSync(notes, "utf8").split("\n")[0].trim();
