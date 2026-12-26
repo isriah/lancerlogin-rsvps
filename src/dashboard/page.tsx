@@ -5,7 +5,8 @@ import { errorText, request, root } from "./http.ts";
 import { cardTitle, checkedText, coming, iconText, meetingOrder, reactionsOpen, reminderText, shortDay, showsTitle, statusNote, statusText, statusTone, weekTitle, when, type Answer, type PageReply, type Post, type PostPerson } from "./model.ts";
 import { DayIcon, Dialog, Notice, Pill, type NoticeValue } from "./ui.tsx";
 
-const refreshEvery = 60_000, readingEvery = 2_000;
+/** Every 2 seconds while work is under way, for the first minute of it. */
+const refreshEvery = 60_000, readingEvery = 2_000, readingFor = 60_000;
 
 export function RsvpsPage({ role, navigate }: { role: DashboardRole; navigate: DashboardNavigate }) {
   const [week, setWeek] = useState<string>();
@@ -20,10 +21,12 @@ export function RsvpsPage({ role, navigate }: { role: DashboardRole; navigate: D
     catch (error) { if (turn === latest.current && !quiet) setNotice({ tone: "error", text: errorText(error, "RSVPs could not be loaded."), key: Date.now() }); }
   };
   useEffect(() => { void load(); }, [week]);
-  const reading = Boolean(reply?.posts.some((post) => post.reading || post.state === "icons" || post.state === "ready" || (post.state === "sending" && !post.error)));
+  const reading = Boolean(reply?.posts.some((post) => !post.error && (post.reading || ["icons", "ready", "sending"].includes(post.state))));
   useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden) void load(true); }, reading ? readingEvery : refreshEvery);
-    return () => clearInterval(timer);
+    const started = Date.now(); let timer: ReturnType<typeof setTimeout>;
+    const next = () => { timer = setTimeout(() => { if (!document.hidden) void load(true); next(); }, reading && Date.now() - started < readingFor ? readingEvery : refreshEvery); };
+    next();
+    return () => clearTimeout(timer);
   }, [week, reading]);
 
   async function act(path: string, method: "POST" | "PUT", body: unknown, success: string) {

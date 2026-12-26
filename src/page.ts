@@ -30,8 +30,8 @@ async function pageBody(db: Database, requested: string | null, now: number) {
       for (const [icon, users] of [...week.meetings.filter((meeting) => !meeting.removed).map((meeting) => [meeting.icon, meeting.users] as const), ["none", week.noneUsers] as const])
         for (const user of users) if (!paired.has(user.id)) reactions.set(user.id, { name: user.name, icons: [...(reactions.get(user.id)?.icons ?? []), icon] });
       return {
-        id: week.id, state: week.state, error: week.error, channel: week.channelName, postedMs: week.postedMs, checkedMs: week.checkedMs, reading: week.state === "posted" && (week.checkedMs < week.syncedMs || week.syncedMs === 0), leftOut: week.leftOut,
-        unclearSend: week.state === "sending" && Boolean(week.error),
+        id: week.id, state: week.state, error: week.error ?? week.remindError ?? week.readError, channel: week.channelName, postedMs: week.postedMs, checkedMs: week.checkedMs, reading: week.state === "posted" && !week.readError && week.meetings.some((meeting) => !meeting.removed && meeting.startsMs > now) && (week.checkedMs < week.syncedMs || week.syncedMs === 0), leftOut: week.leftOut,
+        unclearSend: week.unclear,
         labels: week.labelIds.flatMap((id) => labels.filter((label) => label.id === id).map(({ name, color }) => ({ id, name, color }))),
         reminder: { state: week.reminderState, dueMs: week.reminderDueMs, sentMs: week.reminderSentMs, people: replies.filter((reply) => reply.remind && reply.person.discordUserId).length },
         meetings: week.meetings.filter((meeting) => !meeting.removed).map((meeting) => ({ id: meeting.meetingId, icon: meeting.icon, title: meeting.title, localDate: meeting.localDate, startsMs: meeting.startsMs, audience: meeting.audience })),
@@ -60,17 +60,17 @@ export async function pageRoute(context: RouteContext, path: string, now = Date.
 
   if (action === "check") {
     if (week.state !== "posted" || over) return refuse(409, "over", "Every meeting in this week has started, so its replies no longer change.");
-    await update("synced_ms=0,full_ms=0,retry_ms=0", "state='posted'").run();
+    await update("synced_ms=0,full_ms=0,read_retry_ms=0", "state='posted'").run();
     return done();
   }
   if (action === "remind") {
     if (week.state !== "posted" || over) return refuse(409, "over", "Every meeting in this week has started, so there is nothing left to remind people about.");
-    const [changed] = await db.batch([update("reminder_state='waiting',reminder_due_ms=?,retry_ms=0", "state='posted' AND reminder_state IN ('off','waiting','none')", now), audit("remind", "rsvps_week", id!)]);
+    const [changed] = await db.batch([update("reminder_state='waiting',reminder_due_ms=?,remind_retry_ms=0", "state='posted' AND reminder_state IN ('off','waiting','none')", now), audit("remind", "rsvps_week", id!)]);
     return changed?.meta?.changes === 1 ? done() : refuse(409, "reminded", "This week's reminder has already been sent.");
   }
   if (action === "post") {
     // Only when RSVPs couldn't tell whether the post arrived, and a person has looked.
-    const [changed] = await db.batch([update("state='ready',error=NULL,retry_ms=0", "state='sending' AND error IS NOT NULL"), audit("post_again", "rsvps_week", id!)]);
+    const [changed] = await db.batch([update("state='ready',unclear=0,error=NULL,retry_ms=0", "state='sending' AND unclear=1"), audit("post_again", "rsvps_week", id!)]);
     return changed?.meta?.changes === 1 ? done() : refuse(409, "not_needed", "This post doesn't need to be sent again.");
   }
   const body = object(await context.json(4096)); const memberId = String(body.memberId ?? "");
@@ -84,7 +84,7 @@ export async function pageRoute(context: RouteContext, path: string, now = Date.
   const chosen = Array.isArray(body.meetingIds) ? [...new Set(body.meetingIds.map(String))] : undefined;
   if (!chosen || chosen.some((meeting) => !open.has(meeting))) return refuse(400, "invalid", "Choose from the meetings this person is asked about.");
   await db.batch([
-    db.prepare("INSERT INTO rsvps_replies(installation_id,week_id,member_id,meeting_ids_json,set_by,updated_ms) VALUES (?,?,?,?,?,?) ON CONFLICT(installation_id,week_id,member_id) DO UPDATE SET meeting_ids_json=excluded.meeting_ids_json,set_by=excluded.set_by,updated_ms=excluded.updated_ms").bind(installationId, id, memberId, JSON.stringify(chosen), userId, now),
+    db.prepare("INSERT INTO rsvps_replies(installation_id,week_id,member_id,meeting_ids_json,asked_ids_json,set_by,updated_ms) VALUES (?,?,?,?,?,?,?) ON CONFLICT(installation_id,week_id,member_id) DO UPDATE SET meeting_ids_json=excluded.meeting_ids_json,asked_ids_json=excluded.asked_ids_json,set_by=excluded.set_by,updated_ms=excluded.updated_ms").bind(installationId, id, memberId, JSON.stringify(chosen), JSON.stringify([...open]), userId, now),
     audit("reply.set", "member", memberId, { weekId: id, meetings: chosen.length }),
   ]);
   return done();

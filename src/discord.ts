@@ -100,18 +100,19 @@ export async function editMessage(client: DiscordClient, channelId: string, mess
 const discordEpoch = 1_420_070_400_000;
 const sentAt = (id: string) => Number(BigInt(id) >> 22n) + discordEpoch;
 /**
- * Look for a message whose send had no clear answer. Returns its ID; "absent" when the messages read reach back past the
- * send, so it never arrived; or "unknown" when too many newer messages hide the answer.
+ * Look for a message whose send had no clear answer, in the first 100 messages after the send. Returns its ID; "absent"
+ * when it certainly never arrived; or "unknown" when more than 100 messages came within a minute of it. `known` holds
+ * messages that belong to other posts, which can have the same text.
  */
-export async function findSent(client: DiscordClient, channelId: string, content: string, sendingMs: number): Promise<{ id: string } | "absent" | "unknown"> {
-  const { body } = await client.request<{ id?: unknown; content?: unknown; author?: { bot?: unknown } }[]>(`/channels/${at(channelId)}/messages?limit=100`, get);
-  if (!Array.isArray(body)) return "unknown";
+export async function findSent(client: DiscordClient, channelId: string, content: string, sendingMs: number, known: ReadonlySet<string> = new Set()): Promise<{ id: string } | "absent" | "unknown"> {
   // A minute's allowance for the difference between this clock and Discord's.
-  const from = sendingMs - 60_000;
-  const recent = body.filter((item) => snowflake(item.id) && sentAt(item.id) >= from);
-  const found = recent.find((item) => item.author?.bot === true && String(item.content).trim() === content.trim());
+  const after = String(BigInt(sendingMs - 60_000 - discordEpoch) << 22n);
+  const { body } = await client.request<{ id?: unknown; content?: unknown; author?: { bot?: unknown } }[]>(`/channels/${at(channelId)}/messages?limit=100&after=${after}`, get);
+  if (!Array.isArray(body)) return "unknown";
+  const messages = body.filter((item) => snowflake(item.id));
+  const found = messages.find((item) => item.author?.bot === true && !known.has(String(item.id)) && String(item.content).trim() === content.trim());
   if (found) return { id: String(found.id) };
-  return body.length < 100 || recent.length < body.length ? "absent" : "unknown";
+  return body.length < 100 || Math.max(...messages.map((item) => sentAt(String(item.id)))) > sendingMs + 60_000 ? "absent" : "unknown";
 }
 
 /** How a reaction is named in a request: `rsvp_mo:123`, or the "can't make any" emoji. */

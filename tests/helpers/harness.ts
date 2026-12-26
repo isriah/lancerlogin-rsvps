@@ -11,7 +11,7 @@ const epoch = 1_420_070_400_000;
 export class DiscordFailure extends HttpError { readonly discord: number; constructor(discord: number) { super(502, `Discord rejected the request (${discord})`); this.discord = discord; } }
 type Message = { id: string; channel: string; content: string; mentions: { roles: string[]; users: string[] }; reactions: Map<string, Set<string>>; edits: number; bot: boolean };
 
-export const guildId = "100000000000000001", channelId = "200000000000000001", botId = "300000000000000001";
+export const guildId = "100000000000000001", channelId = "200000000000000001", botId = "300000000000000001", otherChannelId = "200000000000000002";
 export const at = (local: string) => Date.parse(`${local}:00-05:00`);
 export const meeting = (id: string, localDate: string, start: string, end: string, extra: Partial<Meeting> = {}): Meeting => ({ id, title: `Test ${id}`, localDate, startsAt: new Date(at(`${localDate}T${start}`)).toISOString(), endsAt: new Date(at(`${localDate}T${end}`)).toISOString(), required: true, audienceMode: "all", audienceLabelIds: [], ...extra });
 
@@ -25,8 +25,9 @@ export function createHarness(start: string) {
   world.labels = [label("l-mentor", "Mentor", "400000000000000001"), label("l-drive", "Drive team", "400000000000000002")];
   world.roster = [];
   world.meetings = [meeting("mon", "2027-01-04", "18:00", "21:00"), meeting("wed", "2027-01-06", "18:00", "21:00"), meeting("sat", "2027-01-09", "09:00", "13:00")];
-  const person = (letter: string, labels: string[], paired = true) => {
-    const member = { id: `m-${letter}`, firstName: "Test Member", lastName: letter.toUpperCase(), discordUserId: paired ? `50000000000000000${letter.charCodeAt(0) - 96}` : null, labels: labels.map((key) => ({ id: key, name: key })) };
+  const person = (letter: string, labels: string[], paired = true) => addPerson(letter, labels, paired ? `50000000000000000${letter.charCodeAt(0) - 96}` : null);
+  const addPerson = (letter: string, labels: string[], discordUserId: string | null) => {
+    const member = { id: `m-${letter}`, firstName: "Test Member", lastName: letter.toUpperCase(), discordUserId, labels: labels.map((key) => ({ id: key, name: key })) };
     db.run("INSERT INTO members(id,installation_id,external_id,first_name,last_name) VALUES (?,?,?,?,?)", member.id, "primary", member.id, member.firstName, member.lastName);
     world.roster.push(member);
     return member;
@@ -48,11 +49,11 @@ export function createHarness(start: string) {
       if (!/^data:image\/png;base64,iVBOR/.test(body.image)) throw new DiscordFailure(400);
       const key = id(); discord.icons.set(body.name, key); return { id: key };
     }
-    if (path === `/guilds/${guildId}/channels`) return [{ id: channelId, name: "mentors", type: 0, position: 1 }, { id: "200000000000000009", name: "voice", type: 2 }];
-    if ((match = /^\/channels\/(\d+)$/.exec(path))) { if (match[1] === channelId) return { id: channelId, guild_id: guildId, type: 0, name: "mentors" }; if (discord.threads.has(match[1]!)) return { id: match[1] }; throw new DiscordFailure(404); }
-    if ((match = /^\/channels\/(\d+)\/messages(?:\?limit=100)?$/.exec(path))) {
+    if (path === `/guilds/${guildId}/channels`) return [{ id: channelId, name: "mentors", type: 0, position: 1 }, { id: otherChannelId, name: "drivers", type: 0, position: 2 }, { id: "200000000000000009", name: "voice", type: 2 }];
+    if ((match = /^\/channels\/(\d+)$/.exec(path))) { if (match[1] === channelId || match[1] === otherChannelId) return { id: channelId, guild_id: guildId, type: 0, name: "mentors" }; if (discord.threads.has(match[1]!)) return { id: match[1] }; throw new DiscordFailure(404); }
+    if ((match = /^\/channels\/(\d+)\/messages(?:\?limit=100&after=(\d+))?$/.exec(path))) {
       const channel = match[1]!;
-      if (method === "GET") return discord.messages.filter((item) => item.channel === channel).reverse().slice(0, 100).map((item) => ({ id: item.id, content: item.content, author: { bot: item.bot } }));
+      if (method === "GET") return discord.messages.filter((item) => item.channel === channel && BigInt(item.id) > BigInt(match![2]!)).sort((a, b) => a.id < b.id ? -1 : 1).slice(0, 100).reverse().map((item) => ({ id: item.id, content: item.content, author: { bot: item.bot } }));
       const message: Message = { id: id(), channel, content: body.content, mentions: { roles: body.allowed_mentions.roles, users: body.allowed_mentions.users }, reactions: new Map(), edits: 0, bot: true };
       discord.messages.push(message); return { id: message.id };
     }
@@ -114,8 +115,9 @@ export function createHarness(start: string) {
     if (reply.status !== 201) throw new Error(JSON.stringify(reply));
     return reply.body.setups.at(-1);
   };
-  const posts = () => discord.messages.filter((item) => item.channel === channelId);
-  const reminders = () => discord.messages.filter((item) => item.channel !== channelId);
+  const isPost = (item: Message) => item.channel === channelId || item.channel === otherChannelId;
+  const posts = () => discord.messages.filter(isPost);
+  const reminders = () => discord.messages.filter((item) => !isPost(item));
   /** A person clicks an icon, or takes it back. "none" is "can't make any". */
   const react = (member: { discordUserId: string | null }, icon: string, message = posts().at(-1)!, on = true) => {
     const key = icon === "none" ? "❌" : discord.icons.get(`rsvp_${icon}`)!; const users = message.reactions.get(key);
@@ -123,5 +125,5 @@ export function createHarness(start: string) {
     if (on) users.add(member.discordUserId!); else users.delete(member.discordUserId!);
   };
   const page = async (week = "2027-01-04") => (await call("GET", `?week=${week}`)).body;
-  return { api, db, clock, discord, world, person, run, goTo, call, setup, posts, reminders, react, page, mostRequests: () => mostRequests };
+  return { api, db, clock, discord, world, person, addPerson, run, goTo, call, setup, posts, reminders, react, page, mostRequests: () => mostRequests };
 }

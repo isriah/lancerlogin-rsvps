@@ -57,8 +57,19 @@ CREATE TABLE rsvps_weeks (
   reminder_index INTEGER NOT NULL DEFAULT 0,
   reminder_sent_ms INTEGER,
   thread_id TEXT,
+  -- Earlier than this reading, the reminder's list of people is too old to ping.
+  reminder_fresh_ms INTEGER NOT NULL DEFAULT 0,
+  -- A meeting was added after the post: the reactions are read once more before it is, to know who had already replied.
+  adding INTEGER NOT NULL DEFAULT 0,
+  -- Nobody can tell whether the post arrived: a person has to look.
+  unclear INTEGER NOT NULL DEFAULT 0,
+  -- Posting, reading and reminding fail and try again separately, so one of them never holds up the others.
   retry_ms INTEGER NOT NULL DEFAULT 0,
   error TEXT,
+  read_retry_ms INTEGER NOT NULL DEFAULT 0,
+  read_error TEXT,
+  remind_retry_ms INTEGER NOT NULL DEFAULT 0,
+  remind_error TEXT,
   created_ms INTEGER NOT NULL,
   PRIMARY KEY(installation_id, id)
 );
@@ -85,6 +96,8 @@ CREATE TABLE rsvps_meetings (
   seeded INTEGER NOT NULL DEFAULT 0,
   count INTEGER NOT NULL DEFAULT 0,
   users_json TEXT NOT NULL DEFAULT '[]',
+  -- Who had "can't make any" when the meeting started. Later changes don't touch the answer for this meeting.
+  none_at_start_json TEXT,
   read_needed INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(installation_id, week_id, icon)
 );
@@ -95,6 +108,8 @@ CREATE TABLE rsvps_replies (
   week_id TEXT NOT NULL,
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   meeting_ids_json TEXT NOT NULL,
+  -- The meetings it answers: one added later isn't answered by it.
+  asked_ids_json TEXT NOT NULL,
   set_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   updated_ms INTEGER NOT NULL,
   PRIMARY KEY(installation_id, week_id, member_id)

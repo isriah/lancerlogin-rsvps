@@ -128,11 +128,28 @@ export async function settingsRoute(context: RouteContext, path: string, now = D
     await db.batch([db.prepare("INSERT INTO rsvps_setups(installation_id,id,enabled,label_ids_json,channel_id,channel_name,post_weekday,post_time,message,ping_roles,remind,remind_days,since_ms,created_ms,updated_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(installationId, created, ...values, now, now, now), audit("create", created, metadata)]);
     return json(await settingsBody(db, now), 201);
   }
-  // Turning it on or moving its posting time starts from now, so a time that has already passed doesn't post at once.
-  const since = input.enabled && !current.enabled || input.postWeekday !== current.postWeekday || input.postTime !== current.postTime ? now : current.sinceMs;
+  // Turning it on or moving its posting time starts from now, so a time that has already passed doesn't post at once. A
+  // post that was due but couldn't be sent is planned again with the new settings.
+  const zone = await installationTimeZone(sdk(db), installationId).catch(() => "UTC"); const today = localDate(now, zone);
+  const weeks = (await readWeeks(db, mondayOf(today), addDays(today, 14))).filter((week) => week.setupId === id && !week.test);
+  const turnedOn = input.enabled && !current.enabled; const moved = input.postWeekday !== current.postWeekday || input.postTime !== current.postTime;
+  const since = turnedOn || moved && !weeks.some((week) => week.state === "icons" || week.state === "ready") ? now : current.sinceMs;
+  const revision = Number(object(body).revision);
+  // The rest applies only if this save did.
+  const saving = "EXISTS(SELECT 1 FROM rsvps_setups WHERE installation_id=? AND id=? AND revision=? AND updated_ms=?)"; const savedValues = [installationId, id, revision + 1, now];
+  const unsent = "SELECT id FROM rsvps_weeks WHERE installation_id=? AND setup_id=? AND test=0 AND state IN ('icons','ready')";
+  const remindOn = input.remind && !current.remind; const retimed = remindOn || input.remindDays !== current.remindDays || input.postTime !== current.postTime;
   const [saved] = await db.batch([
-    db.prepare("UPDATE rsvps_setups SET enabled=?,label_ids_json=?,channel_id=?,channel_name=?,post_weekday=?,post_time=?,message=?,ping_roles=?,remind=?,remind_days=?,since_ms=?,revision=revision+1,updated_ms=? WHERE installation_id=? AND id=? AND revision=?").bind(...values, since, now, installationId, id, Number(object(body).revision)),
+    db.prepare("UPDATE rsvps_setups SET enabled=?,label_ids_json=?,channel_id=?,channel_name=?,post_weekday=?,post_time=?,message=?,ping_roles=?,remind=?,remind_days=?,since_ms=?,revision=revision+1,updated_ms=? WHERE installation_id=? AND id=? AND revision=?").bind(...values, since, now, installationId, id, revision),
     audit("update", id!, metadata),
+    db.prepare(`DELETE FROM rsvps_meetings WHERE installation_id=? AND week_id IN (${unsent}) AND ${saving}`).bind(installationId, installationId, id, ...savedValues),
+    db.prepare(`DELETE FROM rsvps_weeks WHERE installation_id=? AND id IN (${unsent}) AND ${saving}`).bind(installationId, installationId, id, ...savedValues),
+    // Reminders that haven't gone out follow the new settings. One whose time has passed isn't sent by a change of settings.
+    ...weeks.filter((week) => week.state === "posted" && week.reminderIndex === 0 && (["waiting", "thread", "ready"].includes(week.reminderState) || remindOn && week.reminderState === "off")).flatMap((week) => {
+      const due = retimed ? reminderTime(week.postedMs ?? now, input.postTime, input.remindDays, zone) : week.reminderDueMs;
+      const state = !input.remind || (retimed || turnedOn) && (due ?? 0) <= now ? "off" : retimed ? "waiting" : week.reminderState;
+      return state === week.reminderState && due === week.reminderDueMs ? [] : [db.prepare(`UPDATE rsvps_weeks SET reminder_state=?,reminder_due_ms=?,remind_retry_ms=0,remind_error=NULL WHERE installation_id=? AND id=? AND reminder_state=? AND ${saving}`).bind(state, due, installationId, week.id, week.reminderState, ...savedValues)];
+    }),
   ]);
   return saved?.meta?.changes === 1 ? json(await settingsBody(db, now)) : stale();
 }

@@ -20,8 +20,9 @@ const iconDay = (date: string) => dayIcons[new Date(`${date}T12:00:00Z`).getUTCD
 /** Whether a post for these labels asks about a meeting: it is for everyone, or for at least one of the labels. */
 export const concerns = (audience: readonly string[] | null, labelIds: readonly string[]) => !audience || audience.some((id) => labelIds.includes(id));
 
+// An older meeting can have no end: it then ends when it starts, and only its start is shown.
 const planned = (meeting: Upcoming, icon: string): Planned => ({
-  meetingId: meeting.id, icon, title: meeting.title, localDate: meeting.localDate, startsMs: Date.parse(meeting.startsAt), endsMs: Date.parse(meeting.endsAt),
+  meetingId: meeting.id, icon, title: meeting.title, localDate: meeting.localDate, startsMs: Date.parse(meeting.startsAt), endsMs: Date.parse(meeting.endsAt ?? "") || Date.parse(meeting.startsAt),
   audience: meeting.audienceMode === "labels" ? [...meeting.audienceLabelIds] : null,
 });
 const inOrder = (meetings: readonly Upcoming[]) => [...meetings].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt) || a.id.localeCompare(b.id));
@@ -61,37 +62,51 @@ export function compareMeetings(existing: readonly Existing[], meetings: readonl
 const escape = (text: string) => text.replace(/[\\*_~`|>\[\]()<@#:]/g, (character) => `\\${character}`).replace(/\s+/g, " ").trim();
 const shorten = (text: string, limit: number) => text.length > limit ? `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…` : text;
 
+const formats = new Map<string, Intl.DateTimeFormat>();
+function format(value: number, options: Intl.DateTimeFormatOptions): string {
+  const key = JSON.stringify(options);
+  let found = formats.get(key);
+  if (!found) { found = new Intl.DateTimeFormat("en-US", options); formats.set(key, found); }
+  return found.format(value).replace(/\s/g, " ");
+}
+
 /** "6:00 to 9:00 PM", or "9:00 AM to 1:00 PM" across noon. */
 export function timeRange(startsMs: number, endsMs: number, zone: string): string {
-  const format = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone });
-  const [start, end] = [startsMs, endsMs].map((ms) => format.format(ms).replace(/\s/g, " ")) as [string, string];
+  const [start, end] = [startsMs, endsMs].map((ms) => format(ms, { hour: "numeric", minute: "2-digit", timeZone: zone })) as [string, string];
+  if (endsMs <= startsMs) return start;
   return start.slice(-2) === end.slice(-2) ? `${start.slice(0, -3)} to ${end}` : `${start} to ${end}`;
 }
-export const dayName = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" }).format(new Date(`${date}T12:00:00Z`));
+export const dayName = (date: string, weekday: "long" | "short" = "long") => format(Date.parse(`${date}T12:00:00Z`), { timeZone: "UTC", weekday, month: "short", day: "numeric" });
 
 export type PostInput = {
   readonly message: string; readonly roleIds: readonly string[]; readonly test: boolean; readonly zone: string; readonly meetings: readonly (PostMeeting & { readonly removed?: boolean })[];
   readonly labelIds: readonly string[]; readonly labelNames: ReadonlyMap<string, string>;
 };
 
-/** The post's text, within Discord's 2,000 characters: long titles are shortened first, then dropped. */
+/** How much to say, most first. The last one always fits: 19 bare lines, ten role pings and the longest message. */
+const fits = [{ title: 80, label: 30 }, { title: 40, label: 30 }, { title: 20, label: 12 }, { title: 0, label: 12 }, { title: 0, label: 0 }, { title: 0, label: 0, bare: true }] as const;
+
+/** The post's text, within Discord's 2,000 characters: titles are shortened first, then who a meeting is for, then the rest. */
 export function postContent(input: PostInput): string {
   const shared = new Map<string, number>();
   for (const meeting of input.meetings) shared.set(meeting.localDate, (shared.get(meeting.localDate) ?? 0) + 1);
-  const line = (meeting: PostInput["meetings"][number], titleLimit: number) => {
+  const line = (meeting: PostInput["meetings"][number], limit: { title: number; label: number; bare?: boolean }) => {
     const emoji = meeting.emojiId ? `<:${emojiName(meeting.icon)}:${meeting.emojiId}>` : "";
     const time = timeRange(meeting.startsMs, meeting.endsMs, input.zone);
-    const title = titleLimit && (shared.get(meeting.localDate) ?? 0) > 1 ? `${escape(shorten(meeting.title, titleLimit))}, ` : "";
+    if (limit.bare) return `${emoji} ${dayName(meeting.localDate, "short")} · ${time}`.trim();
+    const title = limit.title && (shared.get(meeting.localDate) ?? 0) > 1 ? `${escape(shorten(meeting.title, limit.title))}, ` : "";
     // Named only when the post also asks people the meeting is not for.
-    const only = meeting.audience && input.labelIds.some((id) => !meeting.audience!.includes(id))
-      ? ` (${input.labelIds.filter((id) => meeting.audience!.includes(id)).map((id) => escape(shorten(input.labelNames.get(id) ?? "", 30))).filter(Boolean).join(" and ")} only)` : "";
-    const text = `**${dayName(meeting.localDate)}** · ${title}${time}${only}`;
+    const limited = meeting.audience && input.labelIds.some((id) => !meeting.audience!.includes(id));
+    const names = limited && limit.label ? input.labelIds.filter((id) => meeting.audience!.includes(id)).map((id) => escape(shorten(input.labelNames.get(id) ?? "", limit.label))).filter(Boolean) : [];
+    const text = `**${dayName(meeting.localDate)}** · ${title}${time}${names.length ? ` (${names.join(" and ")} only)` : ""}`;
     return `${emoji} ${meeting.removed ? `~~${text}~~ canceled or moved` : text}`.trim();
   };
   const lead = [input.test ? "**Test.** Reactions here aren't counted." : "", [...input.roleIds.map((id) => `<@&${id}>`), input.message.trim()].join(" ")].filter(Boolean).join("\n");
-  for (const limit of [80, 40, 20, 0]) {
-    const text = `${lead}\n\n${[...input.meetings.map((meeting) => line(meeting, limit)), `${noneEmoji} Can't make any of them`].join("\n")}`;
-    if (text.length <= 2000 || !limit) return text;
+  let text = "";
+  for (const limit of fits) {
+    const meetings = "bare" in limit ? input.meetings.filter((meeting) => !meeting.removed) : input.meetings;
+    text = `${lead}\n\n${[...meetings.map((meeting) => line(meeting, limit)), `${noneEmoji} Can't make any of them`].join("\n")}`;
+    if (text.length <= 2000) break;
   }
-  throw new Error("unreachable");
+  return text;
 }
