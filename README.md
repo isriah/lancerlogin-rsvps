@@ -1,121 +1,51 @@
-# LancerLogin plugin template
+# LancerLogin RSVPs plugin
 
-A minimal, working LancerLogin module plugin to start from. It adds an **Example Module** (module ID `example-module`) with:
+A LancerLogin module plugin that asks people with chosen roster labels which of the coming week's meetings they'll be at, with one Discord post they react to.
 
-- a workspace page at `/example-module` with its own navigation entry, listing notes and adding new ones;
-- a settings page at `/settings/example-module`;
-- one API route family, `/admin/example-module` (`GET` and `POST /admin/example-module/notes`);
-- one forward-only migration that creates the `example_module_notes` table;
-- a backup contribution, so notes are included in portable backups, and cleanup steps for retained-data deletion;
-- unit tests, a Verify workflow that composes the plugin into LancerLogin Core and typechecks and builds it, and the release workflow the official plugins use.
+**Status: in development (0.1.0), not released.**
 
-LancerLogin composes a plugin into an installation's own build at an exact commit. For how to write plugins, see [Writing a plugin](https://github.com/isriah/LancerLogin/blob/main/docs/PLUGIN-AUTHORING.md) in isriah/LancerLogin, and [Module plugins](https://github.com/isriah/LancerLogin/blob/main/docs/MODULE-PLUGINS.md) there for how plugins are selected, composed, updated and removed. Three published plugins are larger examples of the same structure: [isriah/lancerlogin-outreach](https://github.com/isriah/lancerlogin-outreach), [isriah/lancerlogin-carpool](https://github.com/isriah/lancerlogin-carpool) and [isriah/lancerlogin-visits](https://github.com/isriah/lancerlogin-visits).
-
-## Use this template
-
-1. **Create your repository.** Choose **Use this template** on GitHub, or run `gh repo create <owner>/<repository> --template isriah/lancerlogin-plugin-template --private --clone`.
-2. **Rename the module.** Pick a module ID (lowercase letters, digits and hyphens, for example `field-trips`) and a table prefix derived from it (`field_trips_`). Replace, everywhere in the repository:
-   - `example-module` with your module ID, in `package.json` (`lancerlogin.moduleId` and `name`), `src/manifest.ts`, `src/api.ts`, `src/dashboard.tsx` and the route, navigation and settings paths;
-   - `example_module_` with your table prefix, in `package.json` (`lancerlogin.tablePrefix`), `src/manifest.ts`, `src/notes.ts`, `src/api.ts` and the migration;
-   - `Example Module` with your module's title, in `src/manifest.ts`, `src/dashboard.tsx` and the package description.
-   Rename the migration file if you like, then update `migrations/reviewed.json` with its name and SHA-256 (`sha256sum migrations/0001_*.sql`; Core hashes the text with CRLF converted to LF). `npm test` checks that these agree.
-3. **Update `.github/plugin-release.json`.** Set `repository` to your repository (`<owner>/<repository>`) and `title` to your plugin's name, for example `Field Trips plugin`. Release notes must start with that title. Keep `core` pinned to a LancerLogin release: a full commit SHA in `commit` and the release tag in `tag`.
-4. **Run CI.** Push to `main`. **Verify** runs the unit tests, composes the plugin into the pinned Core with Core's official plugins, as an installation build would, and typechecks and builds the result. Fix anything it reports before you release.
-5. **Cut an immutable release.** Enable immutable releases in **Settings > General > Releases**, then follow [Releasing](#releasing). Installations only accept immutable releases.
-6. **Add the plugin to an installation.** In the installation's private deployment repository, add an entry to `lancerlogin.modules.json` with the full commit SHA of your release:
-
-   ```json
-   {
-     "format": 1,
-     "modules": [
-       { "id": "example-module", "source": "https://github.com/<owner>/<repository>.git", "commit": "<full 40-character commit SHA>" }
-     ]
-   }
-   ```
-
-   Pins are always full commit SHAs; tags and branches are refused. From a LancerLogin Core checkout, `npm run plugins:resolve -- --selection path/to/lancerlogin.modules.json --track stable --module example-module` writes the commit of the newest stable release into the selection. A private plugin repository also needs `LANCERLOGIN_PLUGIN_TOKEN` in the deployment repository, with read access to the plugin repository. The next installation build or web update composes the plugin, and an Administrator then enables it.
-
-## Develop locally
-
-Run the plugin inside LancerLogin on your own computer, from a Core checkout beside this repository:
-
-```sh
-git clone https://github.com/isriah/LancerLogin.git ../LancerLogin
-cd ../LancerLogin
-git checkout v2.1.0-beta.25
-npm ci --no-audit
-npm run plugins:dev -- --plugin ../<your plugin folder>
-```
-
-The command composes the plugin folder as it is, uncommitted changes included, with the same checks an installation build runs. It then starts the Worker (`http://localhost:8787` by default) and the dashboard (`http://localhost:5173` by default) with a local database. Nothing is deployed. See [Develop locally](https://github.com/isriah/LancerLogin/blob/main/docs/PLUGIN-AUTHORING.md#develop-locally) in the authoring guide.
-
-## Layout
-
-| Path | Purpose |
-| --- | --- |
-| `package.json` | Package name, version, `lancerlogin` plugin declaration (module ID, contract, supported Core range, table prefix, entries, migrations) and peer dependencies |
-| `package-lock.json`, `.npmrc` | Lockfile. Peer dependencies are provided by Core and never installed here. If the plugin gains runtime `dependencies`, Core installs them from this lockfile with install scripts disabled |
-| `src/manifest.ts` | Module definition: navigation, settings, capabilities, API routes, tables, backup and cleanup declarations |
-| `src/api.ts` | Worker contribution: route handlers, setup, cleanup and backup |
-| `src/dashboard.tsx` | Dashboard contribution: workspace and settings pages |
-| `src/notes.ts` | Note rules and queries, shared by the API and the unit tests |
-| `migrations/` | Forward-only SQL migrations numbered from `0001`, and `reviewed.json` with each file's SHA-256 |
-| `tests/` | Unit tests (`npm test`) |
-| `scripts/verify-with-core.mjs` | Composes this commit into a Core checkout, then typechecks and builds it |
-| `scripts/plugin-release.mjs`, `scripts/release-policy.mjs` | Release and version rules, the same as the official plugins |
-| `.github/plugin-release.json` | Repository, release title and pinned Core |
-
-Rules Core enforces when it composes the plugin: plugin code imports only `@lancerlogin/module-sdk`, React and its own declared dependencies, never Core source; every table, index and trigger starts with the table prefix; API routes live under `/admin/<module ID>`, `/public/<module ID>` or `/module-setup/<module ID>`; every table is either backed up or declared non-portable; migrations are never edited once released.
-
-## Compatibility
-
-| Plugin | LancerLogin Core | Module contract |
-| --- | --- | --- |
-| 0.1.x | `>=2.1.0-beta.25 <3.0.0` (Modular 2.1.0-beta.25 and later 2.x releases) | 1 |
-
-The supported Core range is the `lancerlogin.core` field in `package.json`. Composition refuses the plugin for a Core outside that range, before an installation build or web update starts. React and `@lancerlogin/module-sdk` are peer dependencies provided by Core.
-
-The range starts at the Core release that Verify is pinned to, because that is the oldest Core this code has been built with. That release provides module SDK 1.19.0, so the SDK peer range is `^1.19.0`. To support an older Core, lower the pin in `.github/plugin-release.json`, `lancerlogin.core` and the SDK peer range together, and use only what that release's SDK exports.
-
-## Continuous integration
-
-**Verify** (`.github/workflows/ci.yml`) runs on every push to `main`, every pull request and on demand. It runs the unit tests, checks out the LancerLogin Core commit pinned in `.github/plugin-release.json` from the public [isriah/LancerLogin](https://github.com/isriah/LancerLogin) repository (currently Modular `v2.1.0-beta.25`, pinned by its full commit SHA; the tag is recorded beside it for people), composes this plugin commit into it with Core's official plugins and typechecks and builds the composed Worker and dashboard.
-
-No repository secrets are needed. Two optional secrets are used only when set, for a Core pin that is private: `LANCERLOGIN_CORE_TOKEN` (Contents: read on that Core repository) and `LANCERLOGIN_PLUGIN_TOKEN` (read access to private plugin repositories that Core composes).
-
-To test against a newer Core release, update `core.commit` (the full commit SHA of the release tag) and `core.tag` in `.github/plugin-release.json` in its own pull request.
-
-Run the same checks locally from a clean commit with a Core checkout beside it:
-
-```sh
-git clone https://github.com/isriah/LancerLogin.git ../LancerLogin
-git -C ../LancerLogin checkout 2dd9b32815b219bc60b40f2dd78411a3cba2bbe6
-(cd ../LancerLogin && npm ci --no-audit)
-npm test
-npm run verify:core -- ../LancerLogin              # compose, typecheck and build
-npm run verify:core -- ../LancerLogin --mode fast  # compose and typecheck only
-```
-
-Verification restores Core's generated files afterwards, so the Core checkout stays clean.
-
-## Releasing
-
-Releases follow LancerLogin's rules. The highest version wins, never the most recent publication.
-
-| Track | Tags | Offered to | Use for |
+| Plugin | LancerLogin Core | Module SDK | Module contract |
 | --- | --- | --- | --- |
-| Stable | `vX.Y.Z` | Stable and Beta | Production installations |
-| Beta | `vX.Y.Z-beta.N`, GitHub prerelease | Beta | Installations that opted in to early releases |
+| 0.1.x | the first release after 2.1.0-beta.25 | `^1.20.0` | 1 |
 
-1. On `main`, set `package.json` `version`, add `docs/releases/vX.Y.Z.md` (title `# <title from plugin-release.json> vX.Y.Z`, a short summary, then **Bugs fixed**, **Features added** and **Features removed**, writing `None.` for an empty section) and a `## [X.Y.Z] - YYYY-MM-DD` entry in `CHANGELOG.md`. Commit them as `Release vX.Y.Z`.
-2. Wait for **Verify** to pass for that exact commit on `main`.
-3. Tag the commit and push the tag: `git tag vX.Y.Z <commit>` and `git push origin vX.Y.Z`.
-4. **Release plugin** (`.github/workflows/release.yml`) checks the version, notes, changelog and release commit, requires the successful Verify run for that exact commit, and prepares a draft release with the patch notes.
-5. Publish from a checkout of the repository with your GitHub CLI login: `node scripts/plugin-release.mjs publish vX.Y.Z` to check, then `node scripts/plugin-release.mjs publish vX.Y.Z --publish`. Publication requires immutable releases, rechecks the tag, commit, Verify run and notes, publishes beta releases as prereleases, and makes a stable release Latest only when it is higher than the current Latest.
-6. Installations adopt the release by updating their pin, for example with `npm run plugins:resolve`.
+It needs module SDK 1.20.0 (`meetingsInLocalDateRange`, `listLabels` with each label's Discord role, `auditEntryStatement`), which no public Core release has yet.
 
-The release workflow does nothing in the template repository itself; it runs in repositories created from it.
+## What it does
+
+- **One post a week.** On the chosen day and time, RSVPs posts the following Monday to Sunday's meetings in a Discord channel and pings the roles linked to the chosen labels, once. A week without meetings for those labels isn't posted. If a meeting is added before the week starts, it posts then.
+- **Replies are reactions.** Each meeting has a calendar icon (Mo, Tu, We...). ❌ means "Can't make any of them". One or more icons is a full reply. Icons together with ❌ are unclear and don't count as a reply.
+- **Several meetings on a day** get numbered icons (Mo 1, Mo 2), at most 3 a day and 19 a post. The RSVPs page says when a meeting was left out. An icon never changes meaning after posting.
+- **One reminder.** The chosen number of days later, RSVPs opens a thread on the post and pings only the people who haven't replied. No thread is made when everyone has.
+- **Several labels in one RSVP.** Each person replies once. A meeting limited to some labels is marked and asked only of them. With separate RSVPs for the same week, a reply on either post counts for every meeting that is on both.
+- **Changes after posting.** The post's text follows meetings that move, are renamed or canceled. An added meeting gets its own icon and nobody is pinged. Someone's answer to a meeting is fixed once it starts.
+- **The RSVPs page** (Admins, and Operators given the capability) shows each week's replies, sets a reply by hand, checks reactions now and sends the reminder now.
+
+The roster label decides who is asked, not the Discord role. RSVPs never changes attendance.
+
+## Discord
+
+RSVPs uses LancerLogin's own Discord connection and keeps no token. In the channel, the bot needs **View Channel**, **Send Messages**, **Read Message History** and **Add Reactions**, plus **Create Public Threads** and **Send Messages in Threads** for reminders. To ping a role that not everyone may mention, it needs **Mention Everyone**. Settings > RSVPs checks each of these.
+
+The calendar icons are uploaded to the bot itself, not to the server, each the first time it is needed (28 at most).
+
+## How sending works
+
+The `rsvps.run` job runs every 5 minutes and does one small unit of work per scheduler slice, so it fits the Workers Free plan. A message is never sent again blindly: the week is marked as sending first, and when Discord's answer is lost RSVPs looks for the message in the channel. If it can't tell, the page asks an Admin or Operator to look and choose **Post again**.
+
+Backups include settings, posts and replies. After a restore, nothing that was still waiting to be sent is sent.
+
+## Develop
+
+`awaitingCoreRelease` in `.github/plugin-release.json` marks that no public Core has the SDK this plugin needs. While it is set, CI runs the unit tests only, the release script refuses to release, and the plugin is composed and built locally with the command below. When that Core is out, pin it there and remove the field.
+
+`npm test` runs the unit tests. To compose, type-check and build the committed plugin with a Core checkout that has SDK 1.20.0:
+
+```sh
+npm run verify:core -- <Core checkout>
+```
+
+Releases follow [docs/releases](docs/releases/README.md).
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). Add your own copyright notice when you publish your plugin.
+Apache-2.0. See [LICENSE](LICENSE).

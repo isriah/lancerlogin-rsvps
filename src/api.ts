@@ -1,32 +1,31 @@
-// Worker contribution. Handlers receive Core's module context and the module-scoped database; plugins never see the
-// Worker environment or Core credentials. A handler returns undefined for a request it does not handle.
-import { defineApiModule } from "@lancerlogin/module-sdk/api";
-import { addNote, listNotes, newNote, parseNoteInput, type NotesDatabase } from "./notes.ts";
+// Worker contribution. The page is for Admins and Operators with the module's capability; settings are for Admins.
+import { defineApiModule, type ModuleRouteContext } from "@lancerlogin/module-sdk/api";
+import { backupTables, neutralize, pausedOperations } from "./backup.ts";
+import { rsvpsJob, type JobContext } from "./job.ts";
+import { pageRoute } from "./page.ts";
+import { settingsRoute, type RouteContext } from "./settings.ts";
+
+const root = "/admin/rsvps";
 
 const api = defineApiModule({
-  moduleId: "example-module",
+  moduleId: "rsvps",
   routes: {
-    // GET lists the notes; POST adds one. Administrators and Operators with the module's capability may use both.
-    async "/admin/example-module"(context) {
-      if (context.url.pathname !== "/admin/example-module/notes") return undefined;
-      await context.requireRole(["admin", "operator"]);
-      const db = context.db as unknown as NotesDatabase;
-      if (context.request.method === "GET") return context.respond({ notes: await listNotes(db) });
-      if (context.request.method !== "POST") return undefined;
-      context.requireDashboardOrigin("Example Module changes require the dashboard origin");
-      const input = parseNoteInput(await context.json(2048));
-      if ("error" in input) return context.respond({ error: input.error }, 400);
-      const note = newNote(input);
-      if (!await addNote(db, note)) return context.respond({ error: "Delete older notes before adding more" }, 409);
-      return context.respond({ note }, 201);
+    [root]: (context: ModuleRouteContext<unknown>) => {
+      const path = context.url.pathname.slice(root.length); const route = context as unknown as RouteContext;
+      return path === "/settings" || path.startsWith("/settings/") ? settingsRoute(route, path.slice("/settings".length)) : pageRoute(route, path);
     },
   },
-  // The manifest declares no setup steps, so there is nothing to validate.
+  privateResponseRoutes: [root],
+  jobs: { "rsvps.run": (context: unknown) => rsvpsJob(context as JobContext) },
   setup: { predicates: {}, stepValid: async () => true },
-  // Run when an Administrator deletes the module's retained data: remove the notes, then Operator capability grants.
-  cleanup: { steps: [{ kind: "delete", table: "example_module_notes" }, { kind: "assignments" }] },
-  // Portable backups include every note column. The column list must match the migration.
-  backup: { version: 1, tables: { example_module_notes: ["installation_id", "id", "text", "created_at"] } },
+  // Append only: Core stores deletion progress by position.
+  cleanup: {
+    steps: [
+      { kind: "delete", table: "rsvps_replies" }, { kind: "delete", table: "rsvps_meetings" }, { kind: "delete", table: "rsvps_weeks" }, { kind: "delete", table: "rsvps_setups" }, { kind: "delete", table: "rsvps_icons" },
+      { kind: "assignments" },
+    ],
+  },
+  backup: { version: 1, tables: backupTables, neutralize, pausedOperations },
 });
 
 export default api;

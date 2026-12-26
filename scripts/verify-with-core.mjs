@@ -30,6 +30,7 @@ export function readConfig(root = pluginRoot) {
   if (!repositoryPattern.test(config.repository ?? "") || typeof config.title !== "string" || !config.title.trim()) throw new Error(".github/plugin-release.json needs repository and title");
   if (!repositoryPattern.test(config.core?.repository ?? "") || !commitPattern.test(config.core?.commit ?? "")) throw new Error(".github/plugin-release.json core must name a repository and a full 40-character commit SHA");
   if (config.core.tag !== undefined && (typeof config.core.tag !== "string" || !/^v[0-9A-Za-z.-]+$/.test(config.core.tag))) throw new Error(".github/plugin-release.json core.tag must be a v-prefixed release tag when present");
+  if (config.awaitingCoreRelease !== undefined && (typeof config.awaitingCoreRelease !== "string" || !config.awaitingCoreRelease.trim())) throw new Error(".github/plugin-release.json awaitingCoreRelease must say what the plugin waits for");
   return config;
 }
 
@@ -98,7 +99,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const args = process.argv.slice(2);
     if (args[0] === "core-pin" && args.length === 1) {
       const { core } = readConfig();
-      console.log(`repository=${core.repository}`); console.log(`commit=${core.commit}`); console.log(`tag=${core.tag ?? ""}`);
+      console.log(`repository=${core.repository}`); console.log(`commit=${core.commit}`); console.log(`tag=${core.tag ?? ""}`); console.log(`awaiting=${readConfig().awaitingCoreRelease ?? ""}`);
     } else {
       const options = { mode: "acceptance" };
       for (let index = 0; index < args.length; index++) {

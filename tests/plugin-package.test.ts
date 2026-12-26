@@ -1,10 +1,12 @@
 // Fast checks of the declarations Core validates when it composes the plugin, so mistakes show up before Verify runs.
+import "./helpers/sdk-hooks.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import manifest from "../src/manifest.ts";
 
+const { default: api } = await import("../src/api.ts") as { default: any };
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
 const pkg = JSON.parse(read("package.json"));
@@ -31,7 +33,7 @@ test("every table is prefixed, declared and classified for backup and cleanup", 
   assert.deepEqual(created, [...manifest.persistence.tables]);
   for (const table of created) {
     assert.ok(table.startsWith(manifest.tablePrefix), table);
-    assert.ok(manifest.backup.tables.includes(table as never), `${table} is backed up`);
+    assert.notEqual(manifest.backup.tables.includes(table as never), manifest.backup.nonPortableTables.includes(table as never), `${table} is either backed up or non-portable`);
     assert.ok(manifest.lifecycle.cleanupTargets.includes(table as never), `${table} is cleaned up`);
   }
 });
@@ -45,4 +47,16 @@ test("migrations are numbered from 0001 and match their reviewed hashes", () => 
     const hash = createHash("sha256").update(read(`migrations/${name}`).replaceAll("\r\n", "\n")).digest("hex");
     assert.equal(reviewed[index]!.sha256, hash, `${name} changed after review; released migrations are never edited`);
   });
+});
+
+test("the backup lists every column of each portable table, and the handlers match the manifest", () => {
+  const sql = read("migrations/0001_create_rsvps_tables.sql").replace(/--.*$/gm, "");
+  assert.deepEqual(Object.keys(api.backup.tables), [...manifest.backup.tables]);
+  for (const [table, columns] of Object.entries(api.backup.tables)) {
+    const body = new RegExp(`CREATE TABLE ${table} \\(([\\s\\S]*?)\\n\\);`).exec(sql)![1]!;
+    assert.deepEqual(columns, body.split("\n").map((line) => /^  ([a-z_]+) /.exec(line)?.[1]).filter(Boolean), table);
+  }
+  assert.deepEqual(Object.keys(api.routes), manifest.apiRoutes.map((route) => route.path));
+  assert.deepEqual(Object.keys(api.jobs), manifest.jobs.map((job) => job.id));
+  assert.deepEqual(api.cleanup.steps.map((step: any) => step.kind === "assignments" ? "platform_module_assignments:rsvps" : step.table), [...manifest.lifecycle.cleanupTargets]);
 });

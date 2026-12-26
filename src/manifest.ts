@@ -1,28 +1,24 @@
-// Module definition. Core validates it before composing the plugin: the ID, contract and table prefix must match
-// package.json, every table must start with the prefix, every API route lives under /admin, /public or /module-setup
-// followed by the module ID, and every table is either backed up or declared non-portable.
-// It imports nothing, so the plugin's own unit tests can read it without a Core checkout.
+// Module definition. It imports nothing, so the plugin's own unit tests can read it without a Core checkout.
 const manifest = {
-  id: "example-module",
-  label: "Example Module",
-  description: "A minimal LancerLogin module plugin that keeps a list of notes.",
+  id: "rsvps",
+  label: "RSVPs",
+  description: "Asks people with chosen labels which of the week's meetings they'll be at, with one Discord post they react to.",
   contractVersion: 1,
   available: true,
   dependencies: [],
-  // Operators may use the workspace once an Administrator grants them this capability.
-  capabilities: [{ id: "example-module.manage", label: "Manage Example Module notes", operator: true }],
-  navigation: [{ label: "Example Module", path: "/example-module" }],
-  settings: [{ label: "Example Module", path: "/settings/example-module" }],
-  // No guided setup: the workspace is ready as soon as an Administrator enables the module.
+  capabilities: [{ id: "rsvps.manage", label: "See RSVPs and set replies", operator: true }],
+  navigation: [{ label: "RSVPs", path: "/rsvps" }],
+  settings: [{ label: "RSVPs", path: "/settings/rsvps" }],
   setup: { version: 1, steps: [] },
-  jobs: [],
+  jobs: [{ id: "rsvps.run", interval: 300_000, label: "RSVPs: post, read reactions and remind" }],
   discordCommands: [],
-  apiRoutes: [{ path: "/admin/example-module", match: "prefix", access: "workspace" }],
-  tablePrefix: "example_module_",
-  persistence: { tables: ["example_module_notes"], sharedFields: [], transientAuthority: [] },
-  backup: { version: 1, tables: ["example_module_notes"] },
-  lifecycle: { cleanupTargets: ["example_module_notes", "platform_module_assignments:example-module"] },
-  deletedData: ["Example Module notes"],
+  apiRoutes: [{ path: "/admin/rsvps", match: "prefix", access: "workspace" }],
+  tablePrefix: "rsvps_",
+  persistence: { tables: ["rsvps_setups", "rsvps_weeks", "rsvps_meetings", "rsvps_replies", "rsvps_icons"], sharedFields: [], transientAuthority: [] },
+  // After a restore the icons are found on, or uploaded to, whichever bot is connected.
+  backup: { version: 1, tables: ["rsvps_setups", "rsvps_weeks", "rsvps_meetings", "rsvps_replies"], nonPortableTables: ["rsvps_icons"] },
+  lifecycle: { cleanupTargets: ["rsvps_replies", "rsvps_meetings", "rsvps_weeks", "rsvps_setups", "rsvps_icons", "platform_module_assignments:rsvps"] },
+  deletedData: ["RSVP settings, weekly posts, replies and the record of uploaded icons. Messages and icons already in Discord stay there."],
 } as const;
 
 export default manifest;

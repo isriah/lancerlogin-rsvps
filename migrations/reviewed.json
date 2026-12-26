@@ -1,6 +1,6 @@
 [
   {
-    "name": "0001_create_example_module_notes.sql",
-    "sha256": "1cb3e3b32091ae0096d678701d8ba7c2f4811546e4047ff1522841197f3e94d1"
+    "name": "0001_create_rsvps_tables.sql",
+    "sha256": "efa5b3f974b32e9ba5e1ad386c26fa81f25a8f8280e840479a937bf9ec32a2eb"
   }
 ]

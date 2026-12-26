@@ -50,7 +50,13 @@ jobs:
       - name: Read the pinned Core commit
         id: core
         run: node plugin/scripts/verify-with-core.mjs core-pin >> "$GITHUB_OUTPUT"
+      - name: Say that composition is skipped until Core is released
+        if: steps.core.outputs.awaiting != ''
+        env:
+          AWAITING: ${{ steps.core.outputs.awaiting }}
+        run: echo "::warning::Not composed with Core, because no public Core has $AWAITING yet. Releases are refused until then."
       - name: Check out the pinned LancerLogin Core commit ${{ steps.core.outputs.tag }}
+        if: steps.core.outputs.awaiting == ''
         uses: actions/checkout@v7
         with:
           repository: ${{ steps.core.outputs.repository }}
@@ -59,9 +65,11 @@ jobs:
           path: core
           persist-credentials: false
       - name: Install Core dependencies
+        if: steps.core.outputs.awaiting == ''
         working-directory: core
         run: npm ci --no-audit
       - name: Compose this plugin commit into the pinned Core, then typecheck and build it
+        if: steps.core.outputs.awaiting == ''
         env:
           LANCERLOGIN_PLUGIN_TOKEN: ${{ secrets.LANCERLOGIN_PLUGIN_TOKEN }}
         run: node plugin/scripts/verify-with-core.mjs --core core --mode acceptance
