@@ -16,6 +16,9 @@ test("a reminder held up for a day pings only people who still haven't replied, 
   h.discord.fault = undefined; await h.goTo("2027-01-03T12:15"); await h.goTo("2027-01-03T12:30");
   assert.deepEqual(h.reminders().map((item) => item.mentions.users), [[c.discordUserId]]);
   assert.equal((await h.page()).posts[0].error, null);
+  const all = createHarness(before); const only = all.person("a", mentors); await all.setup(); await all.goTo(thursday); all.discord.fault = h.discord.fault = (method, path) => method === "POST" && path.endsWith("/threads") ? "refuse" : undefined;
+  await all.goTo(saturday); all.react(only, "mo"); await all.goTo("2027-01-02T18:20"); await all.goTo("2027-01-02T18:40");
+  const settled = (await all.page()).posts[0]; assert.deepEqual([settled.reminder.state, settled.error], ["none", null]);
 });
 
 test("a reminder still held up when the last meeting starts is dropped", async () => {
@@ -123,4 +126,18 @@ test("one RSVP that can't be planned doesn't stop another", async () => {
   const h = createHarness(before); h.person("a", mentors); await h.setup(); await h.setup();
   h.world.meetings.push(meeting("no-end", "2027-01-08", "18:00", "20:00", { endsAt: null as any }));
   await h.goTo(thursday); assert.equal(h.posts().length, 2); assert.match(h.posts()[0]!.content, /Friday, Jan 8\*\* · 6:00 PM\n/);
+});
+
+test("on Core's cron alone, the post and its reminder still go out once", async () => {
+  const h = createHarness("2026-12-31T17:55"); h.person("a", mentors); await h.setup();
+  for (let run = 0; run < 12 * 52; run++) { await h.cron(); h.clock.now += 300_000; }
+  assert.deepEqual([h.posts().length, h.reminders().length], [1, 1]);
+});
+
+test("turning reminders off between two messages of one reminder stops the second", async () => {
+  const h = createHarness(before); const setup = await h.setup();
+  for (let index = 0; index < 70; index++) h.addPerson(`p${index}`, mentors, String(600000000000000000n + BigInt(index)));
+  await h.goTo(thursday); let sends = 0; h.discord.fault = (method, path) => method === "POST" && path.endsWith("/messages") && ++sends === 2 ? "refuse" : undefined;
+  await h.goTo(saturday); assert.equal((await h.call("PUT", `/settings/setups/${setup.id}`, { ...setup, remind: false })).status, 200); await h.goTo("2027-01-02T18:30");
+  assert.deepEqual([h.reminders().length, (await h.page()).posts[0].reminder.state], [1, "sent"]);
 });

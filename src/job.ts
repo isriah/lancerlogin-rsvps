@@ -21,8 +21,8 @@ const readEvery = 4.5 * minute;
 const fullEvery = hour;
 const retryAfter = 10 * minute;
 const cronUnits = 3;
-/** A reminder pings nobody from a reading older than this. */
-const staleReading = 6 * minute;
+/** A reminder pings nobody from a list older than this. It is longer than one run of the job and shorter than a retry. */
+const staleList = 6 * minute;
 /** Mentions in one reminder message, well within Discord's 2,000 characters. */
 const perReminder = 60;
 const sdk = (db: Database) => db as unknown as D1Database;
@@ -261,7 +261,7 @@ const reminderUnit: UnitFunction = async (db, discord, week, weeks, zone, _today
     if (state === "waiting" && (due === null || due > now)) return "idle";
     if (!ahead(week, now).length) { await set(db, week.id, "reminder_state=?,remind_error=NULL", week.reminderIndex ? "sent" : "none").run(); return "worked"; }
     // Held up since the list was made: people may have replied, so make it again.
-    if (state !== "waiting" && week.fullMs < now - staleReading) { await set(db, week.id, "reminder_state='waiting',reminder_fresh_ms=?", now).run(); return "worked"; }
+    if (state !== "waiting" && week.reminderListedMs < now - staleList) { await set(db, week.id, "reminder_state='waiting',reminder_fresh_ms=?", now).run(); return "worked"; }
   }
   if (state === "waiting") {
     const from = readFrom(week);
@@ -277,7 +277,7 @@ const reminderUnit: UnitFunction = async (db, discord, week, weeks, zone, _today
     // Anyone already pinged, in an earlier message of this reminder, stays in front and isn't pinged again.
     const pinged = week.reminderTargets.slice(0, week.reminderIndex);
     const list = [...new Set([...pinged, ...targets])];
-    await set(db, week.id, "reminder_state=?,reminder_targets_json=?", list.length > pinged.length ? week.threadId ? "ready" : "thread" : pinged.length ? "sent" : "none", JSON.stringify(list)).run();
+    await set(db, week.id, "reminder_state=?,remind_error=NULL,reminder_listed_ms=?,reminder_targets_json=?", list.length > pinged.length ? week.threadId ? "ready" : "thread" : pinged.length ? "sent" : "none", now, JSON.stringify(list)).run();
     return "worked";
   }
   if (state === "thread") {

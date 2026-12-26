@@ -97,6 +97,8 @@ export function createHarness(start: string) {
     }
     throw new Error("the job never ran out of work");
   }
+  /** One run where Core's cron does the work, without the scheduler that continues at once. */
+  const cron = () => withClock(() => api.jobs["rsvps.run"]({ db, services: { discord: service }, scheduler: { steps: false } }));
   const goTo = async (local: string) => { clock.now = at(local); await run(); };
   async function call(method: string, path: string, body?: unknown, options: { role?: "admin" | "operator"; origin?: string } = {}) {
     const url = new URL(`https://worker.example.test/admin/rsvps${path}`); const role = options.role ?? "admin";
@@ -125,5 +127,5 @@ export function createHarness(start: string) {
     if (on) users.add(member.discordUserId!); else users.delete(member.discordUserId!);
   };
   const page = async (week = "2027-01-04") => (await call("GET", `?week=${week}`)).body;
-  return { api, db, clock, discord, world, person, addPerson, run, goTo, call, setup, posts, reminders, react, page, mostRequests: () => mostRequests };
+  return { api, db, clock, discord, world, person, addPerson, run, cron, goTo, call, setup, posts, reminders, react, page, mostRequests: () => mostRequests };
 }

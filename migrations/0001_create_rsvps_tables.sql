@@ -59,6 +59,8 @@ CREATE TABLE rsvps_weeks (
   thread_id TEXT,
   -- Earlier than this reading, the reminder's list of people is too old to ping.
   reminder_fresh_ms INTEGER NOT NULL DEFAULT 0,
+  -- When that list was made.
+  reminder_listed_ms INTEGER NOT NULL DEFAULT 0,
   -- A meeting was added after the post: the reactions are read once more before it is, to know who had already replied.
   adding INTEGER NOT NULL DEFAULT 0,
   -- Nobody can tell whether the post arrived: a person has to look.

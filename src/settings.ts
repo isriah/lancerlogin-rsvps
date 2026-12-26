@@ -145,9 +145,10 @@ export async function settingsRoute(context: RouteContext, path: string, now = D
     db.prepare(`DELETE FROM rsvps_meetings WHERE installation_id=? AND week_id IN (${unsent}) AND ${saving}`).bind(installationId, installationId, id, ...savedValues),
     db.prepare(`DELETE FROM rsvps_weeks WHERE installation_id=? AND id IN (${unsent}) AND ${saving}`).bind(installationId, installationId, id, ...savedValues),
     // Reminders that haven't gone out follow the new settings. One whose time has passed isn't sent by a change of settings.
-    ...weeks.filter((week) => week.state === "posted" && week.reminderIndex === 0 && (["waiting", "thread", "ready"].includes(week.reminderState) || remindOn && week.reminderState === "off")).flatMap((week) => {
+    ...weeks.filter((week) => week.state === "posted" && (!week.reminderIndex || !input.remind) && (["waiting", "thread", "ready"].includes(week.reminderState) || remindOn && week.reminderState === "off")).flatMap((week) => {
       const due = retimed ? reminderTime(week.postedMs ?? now, input.postTime, input.remindDays, zone) : week.reminderDueMs;
-      const state = !input.remind || (retimed || turnedOn) && (due ?? 0) <= now ? "off" : retimed ? "waiting" : week.reminderState;
+      // Turned off between two messages of one reminder: the rest isn't sent.
+      const state = week.reminderIndex ? "sent" : !input.remind || (retimed || turnedOn) && (due ?? 0) <= now ? "off" : retimed ? "waiting" : week.reminderState;
       return state === week.reminderState && due === week.reminderDueMs ? [] : [db.prepare(`UPDATE rsvps_weeks SET reminder_state=?,reminder_due_ms=?,remind_retry_ms=0,remind_error=NULL WHERE installation_id=? AND id=? AND reminder_state=? AND ${saving}`).bind(state, due, installationId, week.id, week.reminderState, ...savedValues)];
     }),
   ]);
