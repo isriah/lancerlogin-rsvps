@@ -1,10 +1,9 @@
 {
   "repository": "isriah/lancerlogin-rsvps",
   "title": "LancerLogin RSVPs plugin",
-  "awaitingCoreRelease": "module SDK 1.20.0",
   "core": {
     "repository": "isriah/LancerLogin",
-    "tag": "v2.1.0-beta.25",
-    "commit": "2dd9b32815b219bc60b40f2dd78411a3cba2bbe6"
+    "tag": "v2.1.0-beta.26",
+    "commit": "298941ef875e3f7f10baf62dfa382448f068c99f"
   }
 }

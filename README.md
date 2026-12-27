@@ -2,13 +2,11 @@
 
 A LancerLogin module plugin that asks people with chosen roster labels which of the coming week's meetings they'll be at, with one Discord post they react to.
 
-**Status: in development (0.1.0), not released.**
-
 | Plugin | LancerLogin Core | Module SDK | Module contract |
 | --- | --- | --- | --- |
-| 0.1.x | the first release after 2.1.0-beta.25 | `^1.20.0` | 1 |
+| 0.1.x | `>=2.1.0-beta.26 <3.0.0` | `^1.20.0` | 1 |
 
-It needs module SDK 1.20.0 (`meetingsInLocalDateRange`, `listLabels` with each label's Discord role, `auditEntryStatement`), which no public Core release has yet.
+It needs module SDK 1.20.0 (`meetingsInLocalDateRange`, `listLabels` with each label's Discord role, `auditEntryStatement`), first released in LancerLogin 2.1.0-beta.26.
 
 ## What it does
 
@@ -35,8 +33,6 @@ The `rsvps.run` job runs every 5 minutes and does one small unit of work per sch
 Backups include settings, posts and replies. After a restore, nothing that was still waiting to be sent is sent.
 
 ## Develop
-
-`awaitingCoreRelease` in `.github/plugin-release.json` marks that no public Core has the SDK this plugin needs. While it is set, CI runs the unit tests only, the release script refuses to release, and the plugin is composed and built locally with the command below. When that Core is out, pin it there and remove the field.
 
 `npm test` runs the unit tests. To compose, type-check and build the committed plugin with a Core checkout that has SDK 1.20.0:
 
