@@ -88,9 +88,11 @@ export function createHarness(start: string) {
   let mostRequests = 0;
   /** Run the job until it has nothing left, a second a slice, as the scheduler does. */
   async function run() {
+    let cursor: string | undefined;
     for (let slice = 0; slice < 200; slice++) {
       const before = discord.requests.length;
-      const result = await withClock(() => api.jobs["rsvps.run"]({ db, services: { discord: service }, scheduler: { steps: true } }));
+      const result = await withClock(() => api.jobs["rsvps.run"]({ db, services: { discord: service }, scheduler: { steps: true, ...(cursor ? { cursor } : {}) } }));
+      cursor = result.cursor;
       mostRequests = Math.max(mostRequests, discord.requests.length - before);
       if (!result.more) return;
       clock.now += 1000;

@@ -12,7 +12,7 @@ import { repliedOn, repliesFor } from "./replies.ts";
 import { asPerson, asPost, readSetReplies, readSetups, readWeeks, type Setup, type Week } from "./store.ts";
 import { addDays, day, hour, latestSlot, localDate, minute, mondayOf, localInstant, reminderTime } from "./time.ts";
 
-export type JobContext = { readonly db: unknown; readonly services: { readonly discord: DiscordService }; readonly scheduler?: { readonly steps: boolean } };
+export type JobContext = { readonly db: unknown; readonly services: { readonly discord: DiscordService }; readonly scheduler?: { readonly steps: boolean; readonly cursor?: string } };
 type Unit = "worked" | "idle";
 
 /** A little under the job's 5 minutes, so a run that comes a few seconds early still reads. */
@@ -27,21 +27,35 @@ const staleList = 6 * minute;
 const perReminder = 60;
 const sdk = (db: Database) => db as unknown as D1Database;
 
-export async function rsvpsJob(context: JobContext): Promise<{ more?: boolean }> {
+export async function rsvpsJob(context: JobContext): Promise<{ more?: boolean; cursor?: string }> {
+  // A run often starts after a quiet minute, when Cloudflare has unloaded the Worker and the first slice pays for starting
+  // it again. That slice only reads; the work follows a second later.
+  if (context.scheduler?.steps && context.scheduler.cursor !== "work") {
+    const { setups, weeks } = await read(context.db as Database, Date.now());
+    return weeks.length || setups.some((setup) => setup.enabled) ? { more: true, cursor: "work" } : {};
+  }
   const units = context.scheduler?.steps === false ? cronUnits : 1;
   for (let index = 0; index < units; index++) if (await step(context.db as Database, context.services.discord, Date.now()) === "idle") return {};
-  return context.scheduler?.steps ? { more: true } : {};
+  return context.scheduler?.steps ? { more: true, cursor: "work" } : {};
 }
 
 const set = (db: Database, weekId: string, sql: string, ...values: unknown[]) => db.prepare(`UPDATE rsvps_weeks SET ${sql} WHERE installation_id=? AND id=?`).bind(...values, installationId, weekId);
 const setMeeting = (db: Database, weekId: string, icon: string, sql: string, ...values: unknown[]) => db.prepare(`UPDATE rsvps_meetings SET ${sql} WHERE installation_id=? AND week_id=? AND icon=?`).bind(...values, installationId, weekId, icon);
 
+/** The time zone, the RSVPs, and the weeks from this one to two weeks ahead. */
+async function read(db: Database, now: number): Promise<{ zone?: string; today: string; setups: Setup[]; weeks: Week[] }> {
+  // Read together, in one query to Core: the local date is at most a day from the UTC one, so the range is widened by a day.
+  const utc = new Date(now).toISOString().slice(0, 10);
+  const [zone, setups, near] = await Promise.all([installationTimeZone(sdk(db), installationId).catch(() => undefined), readSetups(db), readWeeks(db, mondayOf(addDays(utc, -1)), addDays(utc, 15))]);
+  if (!zone) return { today: utc, setups: [], weeks: [] };
+  const today = localDate(now, zone); const [first, last] = [mondayOf(today), addDays(today, 14)];
+  return { zone, today, setups, weeks: near.filter((week) => week.weekStart >= first && week.weekStart <= last) };
+}
+
 /** One unit of work, highest priority first. */
 export async function step(db: Database, discord: DiscordService, now: number): Promise<Unit> {
-  const zone = await installationTimeZone(sdk(db), installationId).catch(() => undefined);
+  const { zone, today, setups, weeks } = await read(db, now);
   if (!zone) return "idle";
-  const today = localDate(now, zone);
-  const [setups, weeks] = await Promise.all([readSetups(db), readWeeks(db, mondayOf(today), addDays(today, 14))]);
 
   // One setup that can't be planned doesn't stop the others. Core records the failure once nothing else is left to do.
   let failure: unknown;
@@ -158,7 +172,7 @@ const postUnit: UnitFunction = async (db, discord, week, weeks, zone, today, now
   }
   // Posted: put each icon under the post, in order, "can't make any" last.
   const next = week.meetings.find((meeting) => !meeting.seeded && !meeting.removed);
-  if (next && !next.emojiId) return iconUnit(db, discord, week);
+  if (next && !next.emojiId) { const unit = await iconUnit(db, discord, week); await textChanged(db, week).run(); return unit; }
   if (next) {
     try { await addReaction(await discord.client(), week.channelId, week.messageId!, reactionPath(next.icon, next.emojiId)); }
     catch (error) {
@@ -215,6 +229,11 @@ const readUnit: UnitFunction = async (db, discord, week, weeks, zone, _today, no
 
 const people = async (db: Database, zone: string, now: number) => (await listActiveRosterWithLabels(sdk(db), installationId, localDate(now, zone))).map(asPerson);
 
+/** Marks the post's text to be checked at the next reading. */
+const textChanged = (db: Database, week: Week) => set(db, week.id, "synced_ms=0");
+/** The text is checked when something in it changed, and once an hour for a renamed label or a new time zone. */
+const textDue = (week: Week, now: number) => week.syncedMs === 0 || Math.floor(week.syncedMs / hour) !== Math.floor(now / hour);
+
 async function syncMeetings(db: Database, discord: DiscordService, week: Week, weeks: readonly Week[], zone: string, now: number) {
   const upcoming = await meetingsInLocalDateRange(sdk(db), installationId, week.weekStart, addDays(week.weekStart, 6));
   if (!upcoming) { await set(db, week.id, "synced_ms=?", now).run(); return; }
@@ -244,8 +263,9 @@ async function syncMeetings(db: Database, discord: DiscordService, week: Week, w
     ...removed.map((icon) => setMeeting(db, week.id, icon, "removed=1,read_needed=0")),
     ...change.added.map((meeting, index) => insertMeeting(db, week.id, meeting, week.meetings.length + index, late.get(meeting.icon) ?? [])),
   ];
-  if (statements.length || change.leftOut !== week.leftOut) { await db.batch([...statements, set(db, week.id, "left_out=?", change.leftOut)]); if (statements.length) return; }
+  if (statements.length || change.leftOut !== week.leftOut) { await db.batch([...statements, set(db, week.id, `left_out=?${statements.length ? ",synced_ms=0" : ""}`, change.leftOut)]); if (statements.length) return; }
   // The rows are current: bring the post's text in line with them. An added meeting's icon is found or uploaded first.
+  if (!textDue(week, now)) { await set(db, week.id, "synced_ms=?,adding=0,read_error=NULL", now).run(); return; }
   const { content } = await render(db, week, zone);
   if (content !== week.content) await editMessage(await discord.client(), week.channelId, week.messageId!, content);
   await set(db, week.id, "synced_ms=?,adding=0,read_error=NULL,content=?", now, content).run();

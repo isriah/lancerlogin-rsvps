@@ -4,4 +4,5 @@ Every stable or beta release tag has a matching `vX.Y.Z.md` or `vX.Y.Z-beta.N.md
 
 List each release below as `- [vX.Y.Z](vX.Y.Z.md) - one-line summary`.
 
+- [v0.1.1](v0.1.1.md) - A lighter background job
 - [v0.1.0](v0.1.0.md) - First release: a weekly Discord post for meeting RSVPs, one reminder, and the RSVPs page
