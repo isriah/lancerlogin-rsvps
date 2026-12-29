@@ -168,3 +168,25 @@ test("settings are for Admins, changes need the dashboard, wrong fields are name
   assert.equal((await h.call("DELETE", `/settings/setups/${setup.id}`)).body.setups.length, 0);
   for (const table of ["setups", "weeks", "meetings"]) assert.equal(h.db.rows(`SELECT 1 FROM rsvps_${table}`).length, 0);
 });
+
+test("a check with nothing new leaves the post's text alone; a change is shown at once and a renamed label within the hour", async () => {
+  const h = createHarness(before); h.person("a", ["l-mentor"]);
+  h.world.meetings[1] = meeting("wed", "2027-01-06", "18:00", "21:00", { audienceMode: "labels", audienceLabelIds: ["l-mentor"] });
+  await h.setup({ labelIds: ["l-mentor", "l-drive"] }); await h.goTo(thursday); await h.goTo("2026-12-31T18:10");
+  const post = h.posts()[0]!; assert.match(post.content, /Mentor only/);
+  h.world.labels[0] = { ...h.world.labels[0]!, name: "Coach" };
+  await h.goTo("2026-12-31T18:20"); assert.equal(post.edits, 0);
+  h.world.meetings[0] = meeting("mon", "2027-01-04", "17:00", "21:00");
+  await h.goTo("2026-12-31T18:26"); assert.match(post.content, /5:00 to 9:00 PM/); assert.match(post.content, /Coach only/); assert.equal(post.edits, 1);
+  h.world.labels[0] = { ...h.world.labels[0]!, name: "Guide" };
+  await h.goTo("2026-12-31T18:40"); assert.equal(post.edits, 1);
+  await h.goTo("2026-12-31T19:02"); assert.match(post.content, /Guide only/); assert.equal(post.edits, 2);
+});
+
+test("a changed text that Discord refuses is sent again later in the same hour", async () => {
+  const h = createHarness(before); h.person("a", ["l-mentor"]); await h.setup(); await h.goTo(thursday); await h.goTo("2026-12-31T18:10");
+  let failures = 1; h.discord.fault = (method) => method === "PATCH" && failures-- > 0 ? "refuse" : undefined;
+  h.world.meetings[0] = meeting("mon", "2027-01-04", "17:00", "21:00");
+  await h.goTo("2026-12-31T18:16"); assert.equal(h.posts()[0]!.edits, 0);
+  await h.goTo("2026-12-31T18:30"); assert.match(h.posts()[0]!.content, /5:00 to 9:00 PM/);
+});

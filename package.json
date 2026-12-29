@@ -1,6 +1,6 @@
 {
   "name": "lancerlogin-module-rsvps",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "RSVPs for LancerLogin Modular: a weekly Discord post that asks people with chosen labels which meetings they'll be at.",
